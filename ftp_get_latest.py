@@ -3,7 +3,8 @@ import re
 import json
 import argparse
 
-from ftplib import FTP
+from ftplib import FTP, all_errors
+from pathlib import Path
 from operator import itemgetter
 from contextlib import contextmanager
 
@@ -52,6 +53,25 @@ def get_latest_candidate() -> dict:
     sorted_candidates = sorted(candidates, reverse=True, key=itemgetter('name'))
     latest_candidate = sorted_candidates[0]
     return latest_candidate
+
+def retrieve_latest_file(ftp: FTP, remote_file_path: str, download_dir: str='.'):
+    filename = Path(remote_file_path).name
+
+    local_directory = Path(download_dir).resolve()
+
+    local_path = local_directory / filename
+
+    try:
+        fd = os.open(local_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with open(fd, 'wb') as file:
+            ftp.retrbinary(f"RETR {remote_file_path}", file.write, blocksize=8192)
+            print(f"File downloaded to: {local_path}")
+
+    except all_errors as ftp_err:
+        print(f"FTP or Network failure occur: {ftp_err}")
+    except Exception as e:
+        print(f"Local OS failure exception: {e}")
+
 
 @contextmanager
 def establish_ftp_connection(host: str, port: int, user: str, password: str, timeout: int):
@@ -113,6 +133,13 @@ def parse_arguments():
         help="Path where properties file containing script result is going to be created",
         required=False
     )
+    parser.add_argument(
+        '--retrieve-file',
+        type=bool,
+        default=False,
+        help="Flag to retrieve latest file from server not only write properties file",
+        required=False
+    )
 
     return parser.parse_args()
 
@@ -124,8 +151,13 @@ def main():
 
     with establish_ftp_connection(args.host, args.port, args.user, args.password, args.timeout) as ftp: 
         ftp_recursive_mlsd_directories(ftp, ftp_path) 
+ 
+    latest_candidate = get_latest_candidate()
+    write_properties_file(args.properties_file_path, latest_candidate)
 
-    write_properties_file(args.properties_file_path, get_latest_candidate())
+    if args.retrieve_file :
+        with establish_ftp_connection(args.host, args.port, args.user, args.password, args.timeout) as ftp: 
+            retrieve_latest_file(ftp, latest_candidate['remote_path'])
 
 if __name__ == "__main__":
     main()
